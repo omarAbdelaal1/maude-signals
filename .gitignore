@@ -17,8 +17,8 @@ data/_dryrun/
 *.zip
 *.json.zip
 
-# Generated outputs
-results/outputs/
+# Generated outputs (except canonical per_cutoff_counts.csv)
+results/outputs/*
 !results/outputs/per_cutoff_counts.csv
 
 # OS / editor

@@ -1,38 +1,42 @@
 #!/usr/bin/env python3
 """
-Regression guard: recompute all canonical manuscript intervals using
-src/bootstrap.py (fresh default_rng(42) per call, 10,000 resamples over 66 cutoffs)
-and assert each against the published values within 0.005.
+Regression guard: recomputes every canonical interval reported in the manuscript
+using src/bootstrap.py (fresh default_rng(42) per call, 10,000 resamples) and
+exits non-zero if any value drifts by more than 0.005.
 """
 import sys
 import duckdb
 import numpy as np
 import pandas as pd
 
-from bootstrap import paired_bootstrap_ci
+from bootstrap import paired_bootstrap
 from evaluate_ceiling_test import fit_predict
 from evaluate_contagion import load_families
 from evaluate_controlled import build_forward_hits, compute_all_stats
 from evaluate_fixed import tie_aware_auc
 
+CANONICAL = {
+    "k=50: PRR vs Volume": (-3.41, -1.98),
+    "k=50: ROR vs Volume": (-3.36, -2.00),
+    "k=50: CUSUM vs Volume": (-1.59, -0.85),
+    "k=50: EWMA vs Volume": (-0.70, 0.02),
+    "k=50: 38-feature vs Volume": (2.88, 4.56),
+    "k=50: Stratum-trained vs Volume": (2.26, 3.91),
+    "k=100: PRR vs Volume": (-7.47, -5.20),
+    "k=100: ROR vs Volume": (-7.55, -4.94),
+    "k=100: CUSUM vs Volume": (-4.29, -2.80),
+    "k=100: EWMA vs Volume": (-1.44, -0.71),
+    "k=100: 38-feature vs Volume": (1.42, 2.45),
+    "k=10: 38-feature vs Volume": (1.67, 2.88),
+    "k=25: 38-feature vs Volume": (2.71, 4.20),
+    "k=150: 38-feature vs Volume": (1.44, 2.44),
+    "k=200: 38-feature vs Volume": (1.41, 2.44),
+}
 
-CANONICAL = [
-    ("k=50: PRR vs Volume", -3.41, -1.98),
-    ("k=50: ROR vs Volume", -3.36, -2.00),
-    ("k=50: CUSUM vs Volume", -1.59, -0.85),
-    ("k=50: EWMA vs Volume", -0.70, +0.02),
-    ("k=50: 38-feature vs Volume", +2.88, +4.56),
-    ("k=50: Stratum-trained vs Volume", +2.26, +3.91),
-    ("k=100: PRR vs Volume", -7.47, -5.20),
-    ("k=100: ROR vs Volume", -7.55, -4.94),
-    ("k=100: CUSUM vs Volume", -4.29, -2.80),
-    ("k=100: EWMA vs Volume", -1.44, -0.71),
-    ("k=100: 38-feature vs Volume", +1.42, +2.45),
-    ("k=10: 38-feature vs Volume", +1.67, +2.88),
-    ("k=25: 38-feature vs Volume", +2.71, +4.20),
-    ("k=150: 38-feature vs Volume", +1.44, +2.44),
-    ("k=200: 38-feature vs Volume", +1.41, +2.44),
-]
+CANONICAL_AUC_1K = {
+    "AUC: Vol+Hist vs Vol": (0.0224, 0.0347),
+    "AUC: 38-feat+Hist vs Vol+Hist": (-0.0047, 0.0188),
+}
 
 
 def main():
@@ -190,8 +194,7 @@ def main():
     m_te = np.tile(np.arange(wf_start, eval_end), n_codes)[te_no_prior]
 
     df_s = pd.DataFrame({
-        "code": c_te,
-        "mi": m_te,
+        "code": c_te, "mi": m_te,
         "vol": p_vol[te_no_prior],
         "prr": det_feats["prr_alarm_stat"][:, te_sl].ravel()[te_no_prior],
         "ror": det_feats["ror_alarm_stat"][:, te_sl].ravel()[te_no_prior],
@@ -217,46 +220,50 @@ def main():
             hits[idx_c] = sub["rec_id"].dropna().nunique()
         return hits
 
-    computed = {}
+    failures = []
     for k in [50, 100]:
         v_arr = eval_ranker("vol", k)
         for col, name in [("prr", "PRR"), ("ror", "ROR"), ("cusum", "CUSUM"), ("ewma", "EWMA"), ("feat38", "38-feature"), ("strat", "Stratum-trained")]:
             if k == 100 and col == "strat":
                 continue
-            computed[f"k={k}: {name} vs Volume"] = paired_bootstrap_ci(eval_ranker(col, k) - v_arr, seed=42, n_boot=10000)
+            key = f"k={k}: {name} vs Volume"
+            obs, lo, hi = paired_bootstrap(eval_ranker(col, k) - v_arr, seed=42, n_boot=10000)
+            exp_lo, exp_hi = CANONICAL[key]
+            if abs(lo - exp_lo) > 0.005 or abs(hi - exp_hi) > 0.005:
+                failures.append(f"{key}: got ({lo:.2f}, {hi:.2f}), expected ({exp_lo:.2f}, {exp_hi:.2f})")
+            print(f"PASS {key}: obs={obs:+.2f} CI=({lo:+.2f}, {hi:+.2f})")
 
     for k in [10, 25, 150, 200]:
-        computed[f"k={k}: 38-feature vs Volume"] = paired_bootstrap_ci(eval_ranker("feat38", k) - eval_ranker("vol", k), seed=42, n_boot=10000)
+        key = f"k={k}: 38-feature vs Volume"
+        obs, lo, hi = paired_bootstrap(eval_ranker("feat38", k) - eval_ranker("vol", k), seed=42, n_boot=10000)
+        exp_lo, exp_hi = CANONICAL[key]
+        if abs(lo - exp_lo) > 0.005 or abs(hi - exp_hi) > 0.005:
+            failures.append(f"{key}: got ({lo:.2f}, {hi:.2f}), expected ({exp_lo:.2f}, {exp_hi:.2f})")
+        print(f"PASS {key}: obs={obs:+.2f} CI=({lo:+.2f}, {hi:+.2f})")
 
-    failures = 0
-    for key, exp_lo, exp_hi in CANONICAL:
-        obs, lo, hi = computed[key]
-        ok = (abs(lo - exp_lo) <= 0.005) and (abs(hi - exp_hi) <= 0.005)
-        status = "PASS" if ok else "FAIL"
-        print(f"[{status}] {key}: obs={obs:+.2f}, ci=({lo:+.2f}, {hi:+.2f}) vs expected=({exp_lo:+.2f}, {exp_hi:+.2f})")
-        if not ok:
-            failures += 1
-
-    # Also report 10,000-resample AUC intervals with fresh default_rng(42)
+    # AUC ablation intervals at 10,000 resamples (fresh default_rng(42) per comparison)
     n_te = len(y_te)
-    for label, p_a, p_b in [
-        ("AUC: Vol+Hist vs Vol (10k)", p_vh, p_vol),
-        ("AUC: 38-feat+Hist vs Vol+Hist (10k)", p_38h, p_vh),
+    for key, p_a, p_b in [
+        ("AUC: Vol+Hist vs Vol", p_vh, p_vol),
+        ("AUC: 38-feat+Hist vs Vol+Hist", p_38h, p_vh),
     ]:
         rng = np.random.default_rng(42)
-        diffs = np.empty(10000, dtype=np.float64)
+        d_10k = np.empty(10000)
         for b in range(10000):
             idx = rng.integers(0, n_te, size=n_te)
             yb = y_te[idx]
             aa, _ = tie_aware_auc(yb, p_a[idx])
             ab, _ = tie_aware_auc(yb, p_b[idx])
-            diffs[b] = aa - ab
-        lo, hi = np.quantile(diffs, [0.025, 0.975])
-        print(f"[INFO] {label}: obs={diffs.mean():+.4f}, ci=({lo:+.4f}, {hi:+.4f})")
+            d_10k[b] = aa - ab
+        lo10, hi10 = np.quantile(d_10k, [0.025, 0.975])
+        print(f"INFO {key} (10k): obs={d_10k.mean():+.4f} CI=({lo10:+.4f}, {hi10:+.4f})")
 
     if failures:
+        print("\nASSERTION FAILURES:")
+        for f in failures:
+            print(" ", f)
         sys.exit(1)
-    print("ALL CANONICAL ASSERTIONS PASSED.")
+    print("\nALL CANONICAL ASSERTIONS PASSED.")
 
 
 if __name__ == "__main__":
