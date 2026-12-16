@@ -1,0 +1,18 @@
+# Reproducibility configuration for MAUDE Signal Detection
+seed: 42
+
+window:
+  start: "2010-01"
+  end: "2025-06"
+  walk_forward_start: "2019-01"
+  forward_months: 12
+
+panel_filters:
+  min_term_reports: 500
+  min_months: 24
+  min_recalls: 3
+
+model:
+  l2_penalty: 0.01
+  max_iter: 15
+  tol: 1.0e-5

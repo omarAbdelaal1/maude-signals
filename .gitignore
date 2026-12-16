@@ -1,0 +1,25 @@
+# Virtual environment & secrets
+.venv/
+venv/
+.env
+*.log
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Large raw & interim datasets (rebuildable from openFDA via src/download.py & src/stream_parse.py)
+data/raw/
+data/interim/
+data/processed/
+data/_dryrun/
+*.parquet
+*.zip
+*.json.zip
+
+# Generated outputs
+results/outputs/
+
+# OS / editor
+.DS_Store
+Thumbs.db

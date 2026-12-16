@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software or evaluation pipeline, please cite it as below."
+title: "MAUDE Signal Detection: Volume Confounding, Detectability Ceilings, and Prospective Recall Evaluation"
+type: software
+authors:
+  - family-names: "MAUDE Signals"
+    given-names: "Research Team"
+version: "1.0.0"
+date-released: "2026-12-16"
+license: MIT
+repository-code: "https://github.com/example/maude-signals"
