@@ -19,6 +19,7 @@ data/_dryrun/
 
 # Generated outputs
 results/outputs/
+!results/outputs/per_cutoff_counts.csv
 
 # OS / editor
 .DS_Store
